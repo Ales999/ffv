@@ -11,13 +11,13 @@ import (
 )
 
 var cli struct {
-	CheckHosts []string `arg:"" name:"hosts" help:"Name of cisco hosts for finded IP"`
-	UniqueOutput bool `help:"Вывод будет один общий" short:"u" default:"false"`
-	PortSsh int `help:"SSH порт для доступа к cisco" short:"p" default:"22"`
-	CisFileName string `help:"Путь к файлу конфигурации имя_cisco/группа/ip" default:"/etc/cisco/cis.yaml" env:"CIS2FILE"`
-	PwdFileName string `help:"Путь к файлу конфигурации имя_группы/имя/пароль" default:"/etc/cisco/passw.json" env:"CIS2PWDS"`
-	UsedOutput bool `help:"Вывод используемых VLAN" short:"r" default:"false"`
-	PrintCount bool `help:"Показать общее количество" short:"c" default:"false"`
+	CheckHosts   []string `arg:"" name:"hosts" help:"Name of cisco hosts for finded IP"`
+	UniqueOutput bool     `help:"Вывод будет один общий" short:"u" default:"false"`
+	PortSsh      int      `help:"SSH порт для доступа к cisco" short:"p" default:"22"`
+	CisFileName  string   `help:"Путь к файлу конфигурации имя_cisco/группа/ip" default:"/etc/cisco/cis.yaml" env:"CIS2FILE"`
+	PwdFileName  string   `help:"Путь к файлу конфигурации имя_группы/имя/пароль" default:"/etc/cisco/passw.json" env:"CIS2PWDS"`
+	UsedOutput   bool     `help:"Вывод используемых VLAN" short:"r" default:"false"`
+	PrintCount   bool     `help:"Показать общее количество" short:"c" default:"false"`
 }
 
 //var skipVlans []string
