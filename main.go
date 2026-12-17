@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/alecthomas/kong"
 	"github.com/ales999/cisaccs/v2"
@@ -42,54 +43,74 @@ func main() {
 		err := findFreeVlan(cli.CheckHosts)
 		ctx.FatalIfErrorf(err)
 	}
-	os.Exit(0)
 
 }
 
-func findUsedVlan(hosts []string) error {
+type hostVlans struct {
+	host  string
+	vlans []utils.VlanLineData
+}
 
-	var allVlans []utils.VlanLineData
+func collectVlans(hosts []string) ([]hostVlans, error) {
+	acc := cisaccs.NewCisAccount(cli.CisFileName, cli.PwdFileName)
 	cmds := []string{"sh vlan br"}
 
-	acc := cisaccs.NewCisAccount(cli.CisFileName, cli.PwdFileName)
-	hstcount := len(hosts)
+	var results []hostVlans
+	var failed []string
 
 	for _, hst := range hosts {
 		cisout, err := acc.OneCisExecuteSsh(hst, cli.PortSsh, cmds)
 		if err != nil {
-			fmt.Println(err.Error())
+			fmt.Fprintf(os.Stderr, "%s\n", err.Error())
+			failed = append(failed, hst)
 			continue
 		}
 
-		hostVlans := []utils.VlanLineData{}
+		hv := hostVlans{host: hst, vlans: []utils.VlanLineData{}}
 		for _, line := range cisout {
 			_nvl := utils.ParseVlan(line)
 			if _nvl.GetId() == 0 {
 				continue
 			}
-			hostVlans = append(hostVlans, _nvl)
+			hv.vlans = append(hv.vlans, _nvl)
 		}
+		results = append(results, hv)
+	}
 
-		if !cli.UniqueOutput {
-			if hstcount == 1 {
-				for _, v := range hostVlans {
-					v.PrintData()
-				}
-			} else {
+	if len(failed) > 0 {
+		var ok []string
+		for _, hv := range results {
+			ok = append(ok, hv.host)
+		}
+		return results, fmt.Errorf("failed hosts: %s; processed hosts (data printed): %s",
+			strings.Join(failed, ", "), strings.Join(ok, ", "))
+	}
+	return results, nil
+}
+
+func findUsedVlan(hosts []string) error {
+	hvs, err := collectVlans(hosts)
+
+	var allVlans []utils.VlanLineData
+	for _, hv := range hvs {
+		allVlans = append(allVlans, hv.vlans...)
+	}
+
+	if !cli.UniqueOutput {
+		if len(hvs) == 1 {
+			for _, v := range hvs[0].vlans {
+				v.PrintData()
+			}
+		} else {
+			for _, hv := range hvs {
 				fmt.Println("----------")
-				fmt.Println(hst, ":")
-				for _, v := range hostVlans {
+				fmt.Println(hv.host, ":")
+				for _, v := range hv.vlans {
 					v.PrintData()
 				}
 			}
-			allVlans = append(allVlans, hostVlans...)
-		} else {
-			allVlans = append(allVlans, hostVlans...)
 		}
-
-	}
-
-	if cli.UniqueOutput && allVlans != nil {
+	} else if len(allVlans) > 0 {
 		printUniqueVlans(allVlans)
 	}
 
@@ -106,7 +127,7 @@ func findUsedVlan(hosts []string) error {
 		fmt.Printf("%s = %d\n", totalLabel, usedCount)
 	}
 
-	return nil
+	return err
 }
 
 func sortVlanSlice(vlans []utils.VlanLineData) {
@@ -135,136 +156,100 @@ func countUnique(vlans []utils.VlanLineData) int {
 	return len(seen)
 }
 
-func findFreeVlan(hosts []string) error {
-
-	var allVlans []utils.VlanLineData
-	cmds := []string{"sh vlan br"}
-
-	acc := cisaccs.NewCisAccount(cli.CisFileName, cli.PwdFileName)
-	hstcount := len(hosts)
-
-	for _, hst := range hosts {
-		cisout, err := acc.OneCisExecuteSsh(hst, cli.PortSsh, cmds)
-		if err != nil {
-			fmt.Println(err.Error())
-			continue
-		}
-
-		hostVlans := []utils.VlanLineData{}
-		for _, line := range cisout {
-			_nvl := utils.ParseVlan(line)
-			if _nvl.GetId() == 0 {
-				continue
-			}
-			hostVlans = append(hostVlans, _nvl)
-		}
-
-		if !cli.UniqueOutput {
-			fr := GenerateRange(&hostVlans)
-			if hstcount == 1 {
-				PrintFreeRange(&fr)
-			} else {
-				fmt.Println("----------")
-				fmt.Println(hst, ":")
-				PrintFreeRange(&fr)
-			}
-			allVlans = append(allVlans, hostVlans...)
-		} else {
-			allVlans = append(allVlans, hostVlans...)
-		}
-
+func countFree(fr []FreeRange) int {
+	var n int
+	for _, f := range fr {
+		n += f.stop - f.start + 1
 	}
+	return n
+}
 
-	if cli.UniqueOutput && allVlans != nil {
-		fr := GenerateRange(&allVlans)
-		PrintFreeRange(&fr)
+func findFreeVlan(hosts []string) error {
+	hvs, err := collectVlans(hosts)
+
+	var freeCount int
+
+	if !cli.UniqueOutput {
+		if len(hvs) == 1 {
+			fr := GenerateRange(hvs[0].vlans, false)
+			PrintFreeRange(fr)
+			freeCount += countFree(fr)
+		} else {
+			for _, hv := range hvs {
+				fr := GenerateRange(hv.vlans, false)
+				fmt.Println("----------")
+				fmt.Println(hv.host, ":")
+				PrintFreeRange(fr)
+				freeCount += countFree(fr)
+			}
+		}
+	} else {
+		var allVlans []utils.VlanLineData
+		for _, hv := range hvs {
+			allVlans = append(allVlans, hv.vlans...)
+		}
+		if len(hvs) > 0 {
+			fr := GenerateRange(allVlans, true)
+			PrintFreeRange(fr)
+			freeCount += countFree(fr)
+		}
 	}
 
 	if cli.PrintCount {
-		var freeCount int
 		var totalLabel string
 		if cli.UniqueOutput {
-			uniqueUsed := countUnique(allVlans)
-			freeCount = 4092 - uniqueUsed
 			totalLabel = "Всего уникальное количество свободных"
 		} else {
-			totalUsed := len(allVlans)
-			freeCount = 4092 - totalUsed
 			totalLabel = "Всего количество свободных"
 		}
 		fmt.Printf("%s = %d\n", totalLabel, freeCount)
 	}
 
-	return nil
+	return err
 }
 
 // Печать результатов
-func PrintFreeRange(freerange *[]FreeRange) {
+func PrintFreeRange(freerange []FreeRange) {
 
-	for _, v := range *freerange {
+	for _, v := range freerange {
 		v.PrintData()
 	}
 
 }
 
-func GenerateRange(vlans *[]utils.VlanLineData) []FreeRange {
+const lastVLANID = 4094
 
-	// срез vlan-ов что уже заняты на коммутаторе
+var reservedVLANIDs = []int{1, 1002, 1003, 1004, 1005}
+
+func GenerateRange(vlans []utils.VlanLineData, unique bool) []FreeRange {
+
 	var zanvls []int
-	// Последний разрешенный номер VLAN-а
-	const LASTVLANID int = 4095
-	var fr FreeRange      // Тут будем хранить начало и стар своодного диапазона
-	var fouts []FreeRange // Список всех диапазонов
+	var fouts []FreeRange
 
-	// Заполняем его.
-	for _, vl := range *vlans {
+	for _, vl := range vlans {
 		zanvls = append(zanvls, vl.GetId())
 	}
-	// Если нам нужна уникальность то в списке занятых - zanvls, все подрят и надо созать лбщий список.
-	if cli.UniqueOutput {
-		// Сортируем
-		sort.Ints(zanvls)
-		// и Удаляем дибликаты
+
+	zanvls = append(zanvls, reservedVLANIDs...)
+
+	sort.Ints(zanvls)
+	if unique {
 		zanvls = RemoveDuplicateInt(zanvls)
 	}
 
-	// Сохраним размер дабы не выйти за границу диапазона далее
-	var zlen = len(zanvls)
+	if zanvls[0] > 1 {
+		fouts = append(fouts, *NewFreeRange(1, zanvls[0]-1))
+	}
 
-	// // Основной ЦИКЛ по номерам VLAN-ов которые могут быть в системе (1-й всегда есть).
-
-	for zid := range zanvls {
-		var _start int
-		var _stop int
-
-		var _rand int
-		if (zid + 1) < zlen {
-			_rand = zanvls[zid+1] - zanvls[zid]
-			if _rand > 1 {
-				_start = zanvls[zid] + 1
-				_stop = zanvls[zid+1] - 1
-			}
-		} else {
-			_rand = LASTVLANID - zanvls[zid]
-			if _rand > 1 {
-				_start = zanvls[zid] + 1
-				_stop = LASTVLANID
-			}
-		} // endif
-		// Если на этом этапе цикла найден свободный диапазон - добавим его
-		if _rand > 1 {
-			fr = *NewFreeRange(_start, _stop)
-			fouts = append(fouts, fr)
+	for i, used := range zanvls {
+		next := lastVLANID + 1
+		if i+1 < len(zanvls) {
+			next = zanvls[i+1]
 		}
-
-	} // end for
-
-	/*
-		// Test print data
-		for _, v := range fouts {
-			v.PrintData()
+		if used+1 < next {
+			fouts = append(fouts, *NewFreeRange(used+1, next-1))
 		}
-	*/
+	}
 
 	return fouts
 
