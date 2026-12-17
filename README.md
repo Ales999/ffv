@@ -11,12 +11,16 @@ Example run:
 30
 32 - 1001
 1006 - 1999
-2001 - 4095
+2001 - 4094
 ```
 
 This prog used my [cisaccs](https://github.com/Ales999/cisaccs) library for access to cisco by ssh.
 
 Программа для поиска свободных диапазонов VLAN-ов на коммутаторах cisco.
+Диапазон доступных VLAN-ов: 1-4094.
+Всегда считаются занятыми: VLAN 1 и служебные VLAN-ы 1002-1005
+(fddi-default, trcrf-default, fddinet-default, trbrf-default),
+независимо от того, присутствуют ли они в выводе коммутатора.
 Можно задать через пробел сразу несколько имен коммутаторов.
 
 Добавлены флаги:
