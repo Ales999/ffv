@@ -108,6 +108,24 @@ func TestGenerateRange(t *testing.T) {
 				{start: 1006, stop: 4093},
 			},
 		},
+		{
+			name: "reserved from file is accounted",
+			used: func() []int {
+				var ids []int
+				ids = append(ids, 500)
+				ids = append(ids, rangeIDs(30, 50)...)
+				ids = append(ids, 1100)
+				return ids
+			}(),
+			unique: true,
+			expected: []FreeRange{
+				{start: 2, stop: 29},
+				{start: 51, stop: 499},
+				{start: 501, stop: 1001},
+				{start: 1006, stop: 1099},
+				{start: 1101, stop: 4094},
+			},
+		},
 	}
 
 	for _, tt := range tests {

@@ -19,6 +19,7 @@ var cli struct {
 	PwdFileName  string   `help:"Путь к файлу конфигурации имя_группы/имя/пароль" default:"/etc/cisco/passw.json" env:"CIS2PWDS"`
 	UsedOutput   bool     `help:"Вывод используемых VLAN" short:"r" default:"false"`
 	PrintCount   bool     `help:"Показать общее количество" short:"c" default:"false"`
+	ReserveFile  string   `help:"Путь к файлу резервируемых VLAN (по строке: номер или диапазон 'N - M')" short:"f" default:"" env:"FFV_RESERVE"`
 }
 
 //var skipVlans []string
@@ -88,7 +89,19 @@ func collectVlans(hosts []string) ([]hostVlans, error) {
 	return results, nil
 }
 
+func loadReserved() ([]utils.VlanLineData, error) {
+	if cli.ReserveFile == "" {
+		return nil, nil
+	}
+	return loadReservedVlans(cli.ReserveFile, os.Stderr)
+}
+
 func findUsedVlan(hosts []string) error {
+	reserved, rerr := loadReserved()
+	if rerr != nil {
+		return rerr
+	}
+
 	hvs, err := collectVlans(hosts)
 
 	var allVlans []utils.VlanLineData
@@ -110,8 +123,18 @@ func findUsedVlan(hosts []string) error {
 				}
 			}
 		}
-	} else if len(allVlans) > 0 {
-		printUniqueVlans(allVlans)
+		if len(reserved) > 0 {
+			fmt.Println("----------")
+			fmt.Println("резерв:")
+			for _, v := range reserved {
+				v.PrintData()
+			}
+		}
+	} else {
+		allVlans = append(allVlans, reserved...)
+		if len(allVlans) > 0 {
+			printUniqueVlans(allVlans)
+		}
 	}
 
 	if cli.PrintCount {
@@ -121,7 +144,7 @@ func findUsedVlan(hosts []string) error {
 			usedCount = countUnique(allVlans)
 			totalLabel = "Всего уникальное количество используемых"
 		} else {
-			usedCount = len(allVlans)
+			usedCount = len(allVlans) + len(reserved)
 			totalLabel = "Всего количество используемых"
 		}
 		fmt.Printf("%s = %d\n", totalLabel, usedCount)
@@ -165,18 +188,23 @@ func countFree(fr []FreeRange) int {
 }
 
 func findFreeVlan(hosts []string) error {
+	reserved, rerr := loadReserved()
+	if rerr != nil {
+		return rerr
+	}
+
 	hvs, err := collectVlans(hosts)
 
 	var freeCount int
 
 	if !cli.UniqueOutput {
 		if len(hvs) == 1 {
-			fr := GenerateRange(hvs[0].vlans, false)
+			fr := GenerateRange(append(append([]utils.VlanLineData{}, hvs[0].vlans...), reserved...), false)
 			PrintFreeRange(fr)
 			freeCount += countFree(fr)
 		} else {
 			for _, hv := range hvs {
-				fr := GenerateRange(hv.vlans, false)
+				fr := GenerateRange(append(append([]utils.VlanLineData{}, hv.vlans...), reserved...), false)
 				fmt.Println("----------")
 				fmt.Println(hv.host, ":")
 				PrintFreeRange(fr)
@@ -188,7 +216,8 @@ func findFreeVlan(hosts []string) error {
 		for _, hv := range hvs {
 			allVlans = append(allVlans, hv.vlans...)
 		}
-		if len(hvs) > 0 {
+		allVlans = append(allVlans, reserved...)
+		if len(hvs) > 0 || len(reserved) > 0 {
 			fr := GenerateRange(allVlans, true)
 			PrintFreeRange(fr)
 			freeCount += countFree(fr)
